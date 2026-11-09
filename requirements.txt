@@ -1,0 +1,9 @@
+# Trivial Raspberry - Python dependencies.
+# Minimum versions are those developed against on Windows (Python 3.14);
+# newer releases are fine. Works on Python 3.11+ (e.g. Raspberry Pi OS).
+pygame-ce>=2.5.0
+fastapi>=0.115
+uvicorn>=0.30
+websockets>=13
+qrcode>=7.4
+pillow>=10.0

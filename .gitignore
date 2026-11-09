@@ -1,0 +1,50 @@
+# Virtual environments (platform-specific; recreate on each machine)
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Packaging / build output
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+
+# Test / coverage
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Secrets and local config
+.env
+.env.*
+*.log
+
+# IDE settings
+.idea/
+.vscode/
+
+# Per-machine data: quizzes, settings and saved game results stay local
+quiz_app/data/
+
+# Local scratch: working copies, exports and the old chiptune music backup
+Claude outputs/
+quiz_app/assets/music_old_chiptune/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
