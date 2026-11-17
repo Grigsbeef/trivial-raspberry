@@ -30,6 +30,7 @@ class SettingsScreen(Screen):
         self.contrast_toggle = None
         self.music_toggle = None
         self.volume_slider = None
+        self.online_toggle = None
         self.save_button = None
 
     def on_enter(self, app):
@@ -82,6 +83,13 @@ class SettingsScreen(Screen):
             on_change=self._on_volume,
         )
 
+        self._online_row_y = y + 144
+        self.online_toggle = Toggle(
+            (pad + CONTENT_W - toggle_w, self._online_row_y - 2, toggle_w, toggle_h),
+            value=self.settings.get("online_play", True),
+            on_change=lambda v: self.settings.__setitem__("online_play", v),
+        )
+
         btn_h = 60
         self.save_button = Button(
             (pad, h - 32 - btn_h, CONTENT_W, btn_h),
@@ -110,6 +118,7 @@ class SettingsScreen(Screen):
         self.contrast_toggle.handle_event(event)
         self.music_toggle.handle_event(event)
         self.volume_slider.handle_event(event)
+        self.online_toggle.handle_event(event)
         self.save_button.handle_event(event)
 
     def update(self, dt, app):
@@ -143,5 +152,12 @@ class SettingsScreen(Screen):
         self.volume_slider.draw(surface)
         vol_val = fonts.mono(13, bold=True).render(str(self.volume_slider.value), True, colors.INK)
         surface.blit(vol_val, vol_val.get_rect(right=pad + CONTENT_W, centery=self._volume_row_y + 6))
+
+        online_label = fonts.fit_display("Online Play", self._contrast_label_max_w, start_size=15, min_size=11, color=colors.INK)
+        surface.blit(online_label, online_label.get_rect(left=pad, centery=self._online_row_y + 10))
+        self.online_toggle.draw(surface)
+        hint = fonts.fit_display("Players join from any network. Needs internet + cloudflared. Off = same Wi-Fi only.",
+                                 CONTENT_W, start_size=12, min_size=9, color=colors.MUTED)
+        surface.blit(hint, hint.get_rect(left=pad, top=self._online_row_y + 30))
 
         self.save_button.draw(surface)

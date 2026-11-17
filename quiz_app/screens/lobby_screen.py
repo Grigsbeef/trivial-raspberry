@@ -11,8 +11,9 @@ stretching across the whole display), and the live player roster
 filling the rest of the width on the right, in a wrapping grid that
 scrolls if enough people join to run past the bottom.
 
-Same-WiFi (LAN) play only for now - see quiz_app/server.py. Playing
-over the open internet (e.g. via ngrok) is a planned follow-up.
+Players join over the internet through a Cloudflare tunnel when it is
+available (the default; see quiz_app/tunnel.py), otherwise from the
+same Wi-Fi. The QR code and link switch automatically once the tunnel is up.
 """
 
 import pygame
@@ -79,7 +80,7 @@ class LobbyScreen(Screen):
         self._code_box = pygame.Rect(pad, top, _LEFT_W, 120)
         qr_top = self._code_box.bottom + 20
         qr_size = _LEFT_W
-        self._qr_box = pygame.Rect(pad, qr_top, qr_size, qr_size)
+        self._qr_box = pygame.Rect(pad, qr_top, qr_size, 300)
         self._hint_top = self._qr_box.bottom + 14
 
         # -- right panel: scrollable, wrapping player-chip grid --
@@ -112,7 +113,20 @@ class LobbyScreen(Screen):
         self.start_button.handle_event(event)
 
     def update(self, dt, app):
-        pass
+        # the join link can change after the lobby opens (the online tunnel
+        # takes a few seconds to come up, or can drop) - keep the QR in sync
+        if self.server is not None:
+            url = self.server.join_url()
+            if url != self._qr_url:
+                self._qr_url = url
+                self.qr_surface = make_qr_surface(url)
+
+    _STATUS_TEXT = {
+        "starting": ("Starting online link…", None),
+        "ready": ("Online: join from anywhere", "ok"),
+        "missing": ("Online link unavailable: install cloudflared. Same Wi-Fi only.", "warn"),
+        "failed": ("Online link failed. Same Wi-Fi only.", "warn"),
+    }
 
     def _chip_rows_height(self, players):
         """How tall the wrapped chip grid is for `players` at the
@@ -150,7 +164,11 @@ class LobbyScreen(Screen):
         qr_box = self._qr_box
         pygame.draw.rect(surface, colors.SURFACE, qr_box, border_radius=12)
         pygame.draw.rect(surface, colors.INK, qr_box, width=2, border_radius=12)
-        if self.qr_surface is not None:
+        status = self.server.online_status() if self.server else "off"
+        if status == "starting":
+            wait = fonts.mono(12, bold=True).render("STARTING ONLINE LINK…", True, colors.MUTED)
+            surface.blit(wait, wait.get_rect(center=qr_box.center))
+        elif self.qr_surface is not None:
             qr_size = min(qr_box.width, qr_box.height) - 24
             scaled = pygame.transform.smoothscale(self.qr_surface, (qr_size, qr_size))
             surface.blit(scaled, scaled.get_rect(center=qr_box.center))
@@ -161,6 +179,11 @@ class LobbyScreen(Screen):
         hint_text = self.server.join_url() if self.server else ""
         hint = fonts.fit_display(hint_text, _LEFT_W, start_size=12, min_size=9, color=colors.MUTED)
         surface.blit(hint, hint.get_rect(centerx=code_box.centerx, top=self._hint_top))
+        if status in self._STATUS_TEXT:
+            text, kind = self._STATUS_TEXT[status]
+            col = colors.MUTED if kind is None else (colors.INK if kind == "ok" else colors.ACCENT)
+            note = fonts.fit_display(text, _LEFT_W, start_size=12, min_size=9, color=col)
+            surface.blit(note, note.get_rect(centerx=code_box.centerx, top=self._hint_top + 24))
 
         # -- live player roster --
         players = self.server.players() if self.server else []

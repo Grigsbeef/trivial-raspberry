@@ -34,6 +34,7 @@ DEFAULT_SETTINGS = {
     "high_contrast": False,
     "music": True,
     "music_volume": 50,  # 0-100
+    "online_play": True,  # players join over the internet (Cloudflare tunnel); off = same Wi-Fi only
 }
 
 

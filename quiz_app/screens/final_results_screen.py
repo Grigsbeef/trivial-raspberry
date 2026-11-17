@@ -2,7 +2,8 @@
 The final results screen: shown once when the whole game is over.
 
 Matches the admin wireframe (AdminFinalResults.dc.html): a top-3
-podium (avatar + name above a rank circle, 1st place biggest) followed
+podium (avatar, name, score and correct-answer count above a rank
+circle - 1st place biggest, 2nd smaller, 3rd smallest) followed
 by a scrollable "Leaderboard" list for everyone else, so you can still
 scroll down to find where any player placed - and a single BACK TO
 MENU button, rather than the old MAIN MENU / PLAY AGAIN pair. Each
@@ -26,10 +27,9 @@ ROW_GAP = 10
 
 CONTENT_W = 900
 _PODIUM_TOP_GAP = 28
-_AVATAR_R_FIRST = 30
-_AVATAR_R_OTHER = 25
-_CIRCLE_R_FIRST = 42
-_CIRCLE_R_OTHER = 34
+_AVATAR_R = {1: 34, 2: 28, 3: 22}      # avatar radius steps down with the rank circle
+_CIRCLE_R = {1: 46, 2: 37, 3: 28}      # rank circle radius: 1st biggest, 3rd smallest
+_INFO_GAP = 6                            # name -> score block
 _NAME_GAP = 8
 _CIRCLE_GAP = 8
 _COL_GAP = 28
@@ -39,6 +39,19 @@ _LIST_GAP = 12
 
 def _name_font():
     return fonts.display(14, bold=True)
+
+
+def _score_font():
+    return fonts.display(18, bold=True)
+
+
+def _correct_font():
+    return fonts.mono(11)
+
+
+def _info_h():
+    """Height of the score + correct-answers block under a podium name."""
+    return _score_font().get_height() + 2 + _correct_font().get_height()
 
 
 def _fit_name(font, name, max_w):
@@ -70,7 +83,8 @@ class FinalResultsScreen(Screen):
 
         podium_top = TopBar.HEIGHT + _PODIUM_TOP_GAP
         name_h = _name_font().get_height()
-        stack_h_first = 2 * _AVATAR_R_FIRST + _NAME_GAP + name_h + _CIRCLE_GAP + 2 * _CIRCLE_R_FIRST
+        stack_h_first = (2 * _AVATAR_R[1] + _NAME_GAP + name_h + _INFO_GAP + _info_h()
+                         + _CIRCLE_GAP + 2 * _CIRCLE_R[1])
         baseline_y = podium_top + stack_h_first
         self._podium_top = podium_top
         self._baseline_y = baseline_y
@@ -148,19 +162,27 @@ class FinalResultsScreen(Screen):
 
     def _draw_podium_slot(self, surface, cx, rank, player):
         is_first = rank == 1
-        avatar_r = _AVATAR_R_FIRST if is_first else _AVATAR_R_OTHER
-        circle_r = _CIRCLE_R_FIRST if is_first else _CIRCLE_R_OTHER
+        avatar_r = _AVATAR_R[rank]
+        circle_r = _CIRCLE_R[rank]
         name_h = _name_font().get_height()
 
         circle_bottom = self._baseline_y
         circle_center_y = circle_bottom - circle_r
-        name_bottom = circle_bottom - 2 * circle_r - _CIRCLE_GAP
+        info_bottom = circle_bottom - 2 * circle_r - _CIRCLE_GAP
+        name_bottom = info_bottom - _info_h() - _INFO_GAP
         avatar_center_y = name_bottom - name_h - _NAME_GAP - avatar_r
 
         draw_avatar(surface, (cx, avatar_center_y), avatar_r, player.avatar_id)
 
         name_surf = _fit_name(_name_font(), player.name, self._col_w)
         surface.blit(name_surf, name_surf.get_rect(centerx=cx, bottom=name_bottom))
+
+        # score and correct-answer count, just under the name
+        score_surf = _score_font().render(f"{player.score:,}", True, colors.INK)
+        score_rect = score_surf.get_rect(centerx=cx, top=name_bottom + _INFO_GAP)
+        surface.blit(score_surf, score_rect)
+        corr_surf = _correct_font().render(f"{player.correct}/{player.total_questions} correct", True, colors.MUTED)
+        surface.blit(corr_surf, corr_surf.get_rect(centerx=cx, top=score_rect.bottom + 2))
 
         if is_first:
             pygame.draw.circle(surface, colors.ACCENT, (cx, circle_center_y), circle_r)
@@ -169,7 +191,7 @@ class FinalResultsScreen(Screen):
             pygame.draw.circle(surface, colors.PAPER, (cx, circle_center_y), circle_r)
             pygame.draw.circle(surface, colors.INK, (cx, circle_center_y), circle_r, width=2)
             num_color = colors.INK
-        num_font = fonts.display(24 if is_first else 19, bold=True)
+        num_font = fonts.display({1: 26, 2: 21, 3: 17}[rank], bold=True)
         num_surf = num_font.render(str(rank), True, num_color)
         surface.blit(num_surf, num_surf.get_rect(center=(cx, circle_center_y)))
 

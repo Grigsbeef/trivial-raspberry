@@ -48,3 +48,9 @@ quiz_app/assets/music_old_chiptune/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+quiz_app/assets/music_removed/
+
+# Cloudflare tunnel program (large binary, download it separately)
+tools/cloudflared.exe
+tools/cloudflared

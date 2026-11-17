@@ -128,8 +128,6 @@ class App:
             self.shutdown_game_server()     # left the game: don't leave its server running
         if name == "interim_results":
             music.play_interim()
-        elif name == "final_results":
-            music.play_final_results()
         elif name != "gameplay":    # gameplay starts its own track in on_enter
             music.play_menu()
         self.current_name = name

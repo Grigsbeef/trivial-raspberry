@@ -1,9 +1,10 @@
 """
-Background music for the host display. Three tracks rotate at random
-for regular questions (never the same one twice in a row); the last
-FINAL_ROUNDS questions of a quiz that qualifies for double points get
-their own two tracks, one each. Music plays only while a question is
-on screen and fades out when the game moves on (App.goto stops it).
+Background music for the host display. Every question picks one of
+QUESTION_TRACKS at random (never the same one twice in a row). The
+interim results screen loops its build-up, and every other screen
+(menus, lobby, final results) shares one menu track that keeps playing
+unbroken between screens. Music fades out when the game moves on
+(App.goto stops it).
 
 Audio is best-effort: if there's no sound device the game just runs
 silent. The on/off switch is the "music" key in settings.json.
@@ -15,18 +16,19 @@ import random
 import pygame
 
 from . import storage
-from .server import is_final_round
 
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "music")
 
-QUESTION_TRACKS = ["question_1_bouncy.wav", "question_2_groove.wav", "question_3_sunny.wav"]
-FINAL_TRACKS = ["final_1_showdown.wav", "final_2_last_call.wav"]  # 2nd-to-last, last
+QUESTION_TRACKS = [
+    "question_2_groove.wav",
+    "question_3_sunny.wav",
+    "final_1_showdown.wav",
+]
 
 FADE_MS = 400
 
-MENU_TRACK = "menu_theme.wav"
-INTERIM_TRACK = "interim_results.wav"
-FINAL_RESULTS_TRACK = "final_results.wav"
+MENU_TRACK = "menu_music.wav"          # menus, lobby, final results
+INTERIM_TRACK = "interim_results.wav"  # between questions, loops (8 bars, 15.5 s)
 
 _last_question_track = None
 _current = None     # which kind is playing: "menu" | "interim" | "question" | None
@@ -44,15 +46,13 @@ def _ready():
 def pick_track(index, total):
     """File name of the track for question `index` (0-based) of `total`."""
     global _last_question_track
-    if is_final_round(index, total):
-        return FINAL_TRACKS[0] if index == total - 2 else FINAL_TRACKS[1]
     choices = [t for t in QUESTION_TRACKS if t != _last_question_track] or QUESTION_TRACKS
     track = random.choice(choices)
     _last_question_track = track
     return track
 
 
-def _play(kind, filename):
+def _play(kind, filename, loops=-1):
     global _current
     settings = storage.load_settings()
     if not settings.get("music", True) or not _ready():
@@ -61,7 +61,7 @@ def _play(kind, filename):
     try:
         pygame.mixer.music.load(os.path.join(_DIR, filename))
         pygame.mixer.music.set_volume(settings.get("music_volume", 50) / 100)
-        pygame.mixer.music.play(-1)
+        pygame.mixer.music.play(loops)
         _current = kind
     except (pygame.error, FileNotFoundError):
         _current = None
@@ -81,11 +81,6 @@ def play_menu():
         pass
     stop(fade_ms=0)
     _play("menu", MENU_TRACK)
-
-
-def play_final_results():
-    stop(fade_ms=0)
-    _play("final_results", FINAL_RESULTS_TRACK)
 
 
 def play_interim():

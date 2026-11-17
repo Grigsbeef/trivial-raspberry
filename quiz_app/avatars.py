@@ -43,3 +43,32 @@ def avatar_name(avatar_id):
     if isinstance(avatar_id, int) and not isinstance(avatar_id, bool) and 0 <= avatar_id < AVATAR_COUNT:
         return AVATAR_NAMES[avatar_id]
     return "Avatar"
+
+
+# One image holding every avatar, so a phone joining a game makes a single
+# request instead of one per avatar (51 at once was too much for some
+# campus networks, which answered "too many requests" or dropped images).
+SHEET_COLS = 8
+SHEET_ROWS = (AVATAR_COUNT + SHEET_COLS - 1) // SHEET_COLS
+SHEET_CELL = 192
+SHEET_PATH = os.path.join(AVATAR_DIR, "_sheet.png")
+
+
+def sheet_path():
+    """Path of the avatar sprite sheet, (re)building it if it is missing or
+    older than any individual avatar. Returns None if it can't be built."""
+    try:
+        newest = max(os.path.getmtime(avatar_path(i)) for i in range(AVATAR_COUNT))
+        if os.path.exists(SHEET_PATH) and os.path.getmtime(SHEET_PATH) >= newest:
+            return SHEET_PATH
+        from PIL import Image
+        sheet = Image.new("RGBA", (SHEET_COLS * SHEET_CELL, SHEET_ROWS * SHEET_CELL), (0, 0, 0, 0))
+        for i in range(AVATAR_COUNT):
+            im = Image.open(avatar_path(i)).convert("RGBA")
+            if im.size != (SHEET_CELL, SHEET_CELL):
+                im = im.resize((SHEET_CELL, SHEET_CELL), Image.NEAREST)
+            sheet.paste(im, ((i % SHEET_COLS) * SHEET_CELL, (i // SHEET_COLS) * SHEET_CELL))
+        sheet.save(SHEET_PATH, optimize=True)
+        return SHEET_PATH
+    except Exception:
+        return SHEET_PATH if os.path.exists(SHEET_PATH) else None

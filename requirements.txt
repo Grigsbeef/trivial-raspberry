@@ -7,3 +7,4 @@ uvicorn>=0.30
 websockets>=13
 qrcode>=7.4
 pillow>=10.0
+better-profanity>=0.7.0

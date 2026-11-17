@@ -71,7 +71,9 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from .avatars import AVATAR_COUNT, AVATAR_NAMES, avatar_path
+from .name_filter import is_name_blocked
+from .tunnel import Tunnel
+from .avatars import AVATAR_COUNT, AVATAR_NAMES, SHEET_COLS, SHEET_ROWS, avatar_path, sheet_path
 
 PORT = 8765
 
@@ -218,7 +220,7 @@ _PLAYER_PAGE_TEMPLATE = r"""<!doctype html>
   .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   .btn.disabled { opacity: 0.5; pointer-events: none; }
   .avatar-circle { border-radius: 50%; border: 2px solid var(--ink); flex-shrink: 0; }
-  .avatar-pic { background-size: cover; background-position: center; background-repeat: no-repeat; image-rendering: pixelated; }
+  .avatar-pic { background-repeat: no-repeat; image-rendering: pixelated; }
   #view-avatar { height: 100vh; height: 100dvh; min-height: 0; }
   .avatar-grid {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
@@ -229,7 +231,7 @@ _PLAYER_PAGE_TEMPLATE = r"""<!doctype html>
     width: 100%; aspect-ratio: 1; border-radius: 50%; padding: 0; background: none; cursor: pointer;
     border: 3px solid transparent; display: block;
   }
-  .avatar-option img { width: 100%; height: 100%; display: block; border-radius: 50%; image-rendering: pixelated; }
+  .avatar-option .avatar-sprite { width: 100%; height: 100%; display: block; border-radius: 50%; }
   .avatar-option:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .avatar-option.selected { border-color: var(--accent); box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--accent); }
   .avatar-name { text-align: center; font-weight: 700; font-size: 15px; min-height: 22px; margin-bottom: 12px; }
@@ -412,7 +414,16 @@ _PLAYER_PAGE_TEMPLATE = r"""<!doctype html>
 <script>
 var AVATAR_NAMES = __AVATAR_NAMES__;
 var AVATAR_COUNT = AVATAR_NAMES.length;
-function avatarUrl(i) { return "/avatars/" + i + ".png"; }
+var SHEET_COLS = __SHEET_COLS__, SHEET_ROWS = __SHEET_ROWS__;
+// every avatar lives in one sprite sheet (one request instead of 51)
+function spriteStyle(el, i) {
+  el.style.backgroundImage = "url(/avatars/sheet.png)";
+  el.style.backgroundRepeat = "no-repeat";
+  el.style.backgroundSize = (SHEET_COLS * 100) + "% " + (SHEET_ROWS * 100) + "%";
+  var c = i % SHEET_COLS, r = Math.floor(i / SHEET_COLS);
+  el.style.backgroundPosition = (SHEET_COLS > 1 ? c * 100 / (SHEET_COLS - 1) : 0) + "% " + (SHEET_ROWS > 1 ? r * 100 / (SHEET_ROWS - 1) : 0) + "%";
+  el.style.imageRendering = "pixelated";
+}
 var SHAPE_SVGS = [
   '<svg viewBox="0 0 24 24"><polygon points="12,3 22,20 2,20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>',
   '<svg viewBox="0 0 24 24"><polygon points="12,2 22,12 12,22 2,12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>',
@@ -460,12 +471,10 @@ function buildAvatarGrid() {
     b.className = "avatar-option";
     b.setAttribute("aria-label", name);
     b.setAttribute("aria-pressed", "false");
-    var img = document.createElement("img");
-    img.src = avatarUrl(i);
-    img.alt = "";
-    img.loading = "lazy";
-    img.decoding = "async";
-    b.appendChild(img);
+    var pic = document.createElement("span");
+    pic.className = "avatar-sprite";
+    spriteStyle(pic, i);
+    b.appendChild(pic);
     b.onclick = function () { selectPendingAvatar(i); };
     grid.appendChild(b);
   });
@@ -479,7 +488,7 @@ function scrollPickerToSelection() {
 }
 
 function setAvatarPic(el, id) {
-  el.style.backgroundImage = "url(" + avatarUrl(id) + ")";
+  spriteStyle(el, id);
 }
 
 function refreshAvatarPreview() {
@@ -568,7 +577,9 @@ function onServerMessage(evt) {
     $("join-btn").classList.remove("disabled");
     $("start-status").textContent = (msg.reason === "replaced")
       ? "This game was opened on another device or tab."
-      : "That name is already in use — pick another.";
+      : (msg.reason === "name_blocked")
+        ? "That name isn't allowed — pick another."
+        : "That name is already in use — pick another.";
     showView("start");
   } else if (msg.type === "joined") {
     state.joined = true;
@@ -753,6 +764,34 @@ def _local_ip():
         s.close()
 
 
+
+def _setup_request_log():
+    """Write every request the phones make (and any server error) to
+    data/server.log, so a player who can't connect can be diagnosed
+    afterwards: the log shows their IP, what they asked for and the
+    status code. Best-effort and kept small by rotation."""
+    import logging
+    from logging.handlers import RotatingFileHandler
+    try:
+        data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+        os.makedirs(data_dir, exist_ok=True)
+        handler = RotatingFileHandler(os.path.join(data_dir, "server.log"),
+                                      maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+        for name in ("uvicorn.access", "uvicorn.error"):
+            lg = logging.getLogger(name)
+            if not any(getattr(h, "_trivial_log", False) for h in lg.handlers):
+                handler._trivial_log = True
+                lg.addHandler(handler)
+            lg.propagate = False
+        err = logging.StreamHandler()
+        err.setLevel(logging.WARNING)
+        if not any(getattr(h, "_trivial_err", False) for h in logging.getLogger("uvicorn.error").handlers):
+            err._trivial_err = True
+            logging.getLogger("uvicorn.error").addHandler(err)
+    except OSError:
+        pass
+
 class ServerStartError(OSError):
     """The game server could not bind its port."""
 
@@ -767,6 +806,7 @@ class GameServer:
         self.port = port
         self.room_code = f"{secrets.randbelow(10000):04d}"
         self.local_ip = _local_ip()
+        self.tunnel = None          # online play (Cloudflare), see start_online()
 
         self._lock = threading.Lock()
         # id -> {"name", "avatar_id", "joined_at", "ws", "token", "connected"}.
@@ -803,6 +843,8 @@ class GameServer:
             .replace("__QUIZ_NAME__", _html.escape(str(self.quiz.get("name", "Trivial Raspberry")), quote=True))
             .replace("__ROOM_CODE__", self.room_code)
             .replace("__AVATAR_NAMES__", json.dumps(AVATAR_NAMES).replace("<", "\\u003c"))
+            .replace("__SHEET_COLS__", str(SHEET_COLS))
+            .replace("__SHEET_ROWS__", str(SHEET_ROWS))
         )
 
         @app.on_event("startup")
@@ -812,6 +854,14 @@ class GameServer:
         @app.get("/", response_class=HTMLResponse)
         async def join_page():
             return page
+
+        @app.get("/avatars/sheet.png")
+        async def avatar_sheet():
+            path = sheet_path()
+            if path is None:
+                return Response(status_code=404)
+            return FileResponse(path, media_type="image/png",
+                                headers={"Cache-Control": "public, max-age=86400"})
 
         @app.get("/avatars/{avatar_id}.png")
         async def avatar_image(avatar_id: int):
@@ -842,6 +892,16 @@ class GameServer:
                 return
             except Exception:
                 try:
+                    await websocket.close()
+                except Exception:
+                    pass
+                return
+
+            if not blank and is_name_blocked(name):
+                try:
+                    import logging
+                    logging.getLogger("uvicorn.error").warning("refused join: blocked name %r", name)
+                    await websocket.send_text(json.dumps({"type": "error", "reason": "name_blocked"}))
                     await websocket.close()
                 except Exception:
                     pass
@@ -996,8 +1056,9 @@ class GameServer:
         actually listening. Raises ServerStartError if it cannot (most
         often: the port is still held by another copy of the app or a
         previous game's server) instead of silently serving nothing."""
-        config = uvicorn.Config(self.app, host="0.0.0.0", port=self.port, log_level="warning",
-                                timeout_graceful_shutdown=1)
+        _setup_request_log()
+        config = uvicorn.Config(self.app, host="0.0.0.0", port=self.port, log_level="info",
+                                log_config=None, timeout_graceful_shutdown=1)
         self._server = uvicorn.Server(config)
 
         def _run():
@@ -1024,6 +1085,9 @@ class GameServer:
         closed first (otherwise uvicorn waits on them), and the thread is
         forced to exit if it has not finished in a few seconds."""
         server, thread, loop = self._server, self._thread, self._loop
+        if self.tunnel is not None:
+            self.tunnel.stop()
+            self.tunnel = None
         if loop is not None:
             with self._lock:
                 sockets = [p.get("ws") for p in self._players.values() if p.get("ws") is not None]
@@ -1056,8 +1120,25 @@ class GameServer:
                            key=lambda kv: kv[1]["joined_at"])
             return [{"id": pid, "name": p["name"], "avatar_id": p.get("avatar_id", 0)} for pid, p in items]
 
-    def join_url(self):
+    def local_url(self):
         return f"http://{self.local_ip}:{self.port}/"
+
+    def start_online(self):
+        """Start the Cloudflare tunnel in the background (returns at once)."""
+        if self.tunnel is None:
+            self.tunnel = Tunnel(self.port)
+            self.tunnel.start()
+
+    def online_status(self):
+        """"off" | "starting" | "ready" | "missing" | "failed"."""
+        return "off" if self.tunnel is None else self.tunnel.status
+
+    def join_url(self):
+        """What players should open: the public tunnel address when online
+        play is up, otherwise the same-Wi-Fi address."""
+        if self.tunnel is not None and self.tunnel.status == "ready" and self.tunnel.url:
+            return self.tunnel.url
+        return self.local_url()
 
     # -- gameplay: called from the Pygame thread --------------------
 

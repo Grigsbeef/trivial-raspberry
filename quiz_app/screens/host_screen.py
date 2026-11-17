@@ -80,6 +80,8 @@ class HostScreen(Screen):
             self._notice = ("Couldn't start the game server (port %d is busy). "
                             "Close any other copy of the app and try again." % server.port)
             return
+        if storage.load_settings().get("online_play", True):
+            server.start_online()           # public link; falls back to local Wi-Fi if unavailable
         app.game_server = server
         app.goto("lobby")
 
