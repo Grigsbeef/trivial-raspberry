@@ -19,6 +19,8 @@ import csv
 import json
 import os
 import re
+import hashlib
+import io
 import shutil
 import time
 
@@ -26,6 +28,9 @@ _DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 _QUIZZES_PATH = os.path.join(_DATA_DIR, "quizzes.json")
 _SETTINGS_PATH = os.path.join(_DATA_DIR, "settings.json")
 _RESULTS_DIR = os.path.join(_DATA_DIR, "results")
+_IMAGES_DIR = os.path.join(_DATA_DIR, "images")
+_IMPORT_DIR = os.path.join(_DATA_DIR, "import")
+_EXPORTS_DIR = os.path.join(_DATA_DIR, "exports")
 
 _RESULTS_FIELDS = ["quiz_name", "played_at", "rank", "name", "score", "correct", "total_questions", "avatar_id"]
 
@@ -59,6 +64,22 @@ def _as_text(value, default=""):
     return default
 
 
+_IMAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}\.(jpg|png)$")
+MAX_IMAGE_SIDE = (1280, 720)      # pictures only ever show on the host screen
+_MAX_IMAGE_BYTES = 25 * 1024 * 1024
+_MAX_IMAGE_PIXELS = 60_000_000
+
+
+def _keep_image_name(src, out):
+    """Carry a question's/quiz's picture filename over only if it is a
+    plain filename of the kind save_image_bytes() makes (never a path)."""
+    name = src.get("image")
+    if isinstance(name, str) and _IMAGE_NAME_RE.match(name):
+        out["image"] = name
+    else:
+        out.pop("image", None)
+
+
 def normalize_question(q):
     """Repair one question from disk so every screen can rely on its
     shape: text is a str, answers is a list of 2-4 strs, correct_index is
@@ -83,6 +104,7 @@ def normalize_question(q):
     except (TypeError, ValueError, OverflowError):
         idx = 0
     out["correct_index"] = idx if 0 <= idx < len(answers) else 0
+    _keep_image_name(q, out)
     if "time_limit" in q:
         out["time_limit"] = question_time_limit(q)
     return out
@@ -96,6 +118,7 @@ def normalize_quiz(quiz):
     out = dict(quiz)
     out.pop(_ORIGIN_KEY, None)
     out["name"] = _as_text(quiz.get("name")).strip() or DEFAULT_QUIZ_NAME
+    _keep_image_name(quiz, out)
     questions = quiz.get("questions")
     if not isinstance(questions, list):
         questions = []
@@ -228,6 +251,78 @@ def has_duplicate_answers(answers):
     return False
 
 
+def images_dir():
+    """Where quiz pictures live (one small .jpg per picture)."""
+    return _IMAGES_DIR
+
+
+def image_path(name):
+    """Full path of the stored picture `name`, or None if the name isn't a
+    plain picture filename or the file is missing."""
+    if not isinstance(name, str) or not _IMAGE_NAME_RE.match(name):
+        return None
+    path = os.path.join(_IMAGES_DIR, name)
+    return path if os.path.isfile(path) else None
+
+
+def save_image_bytes(data):
+    """Store a picture (any common format) shrunk to at most 1280x720 as a
+    JPEG named after its content, and return that filename. Saving the same
+    picture twice gives the same file. Raises ValueError if the bytes are
+    not a picture this app can read."""
+    try:
+        from PIL import Image, ImageOps
+        if len(data) > _MAX_IMAGE_BYTES:
+            raise ValueError("too large")
+        im = Image.open(io.BytesIO(data))
+        if im.width * im.height > _MAX_IMAGE_PIXELS:
+            raise ValueError("too large")
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            flat = Image.new("RGB", im.size, (255, 255, 255))
+            flat.paste(im, mask=im.getchannel("A"))
+            im = flat
+        else:
+            im = im.convert("RGB")
+        im.thumbnail(MAX_IMAGE_SIDE, Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85, optimize=True)
+    except Exception:
+        raise ValueError("That file isn't a picture this app can read.")
+    jpeg = buf.getvalue()
+    name = hashlib.sha1(jpeg).hexdigest()[:16] + ".jpg"
+    os.makedirs(_IMAGES_DIR, exist_ok=True)
+    path = os.path.join(_IMAGES_DIR, name)
+    if not os.path.exists(path):
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(jpeg)
+        os.replace(tmp, path)
+    return name
+
+
+def save_image_file(path):
+    """save_image_bytes() for a file on disk."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(_MAX_IMAGE_BYTES + 1)
+    except OSError:
+        raise ValueError("That file can't be read.")
+    return save_image_bytes(data)
+
+
+def quiz_thumbnail_name(quiz):
+    """The picture to show for a quiz in lists: its own picture if it has
+    one, otherwise the first question's picture, otherwise None."""
+    if image_path(quiz.get("image")):
+        return quiz["image"]
+    for q in quiz.get("questions", []):
+        if image_path(q.get("image")):
+            return q["image"]
+    return None
+
+
 def begin_edit(quiz):
     """A deep copy of a saved quiz, marked as the quiz it came from, for
     the edit screens to work on."""
@@ -340,6 +435,16 @@ def load_game_result_rows(path):
     view."""
     with open(path, "r", newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
+
+
+def import_dir():
+    """Folder quiz files (.pdf / .xlsx / .json) are dropped into to be imported."""
+    return _IMPORT_DIR
+
+
+def exports_dir():
+    """Where exported quizzes (.xlsx / .json) are written."""
+    return _EXPORTS_DIR
 
 
 def results_dir():

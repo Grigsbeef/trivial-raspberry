@@ -64,6 +64,7 @@ from quiz_app.screens.final_results_screen import FinalResultsScreen
 from quiz_app.screens.gameplay_screen import GameplayScreen
 from quiz_app.screens.interim_results_screen import InterimResultsScreen
 from quiz_app.screens.past_results_screen import PastResultsScreen
+from quiz_app.screens.import_export_screen import ImportExportScreen
 
 
 def main():
@@ -94,6 +95,7 @@ def main():
     app.register("interim_results", InterimResultsScreen())
     app.register("final_results", FinalResultsScreen())
     app.register("past_results", PastResultsScreen())
+    app.register("import_export", ImportExportScreen())
 
     app.run(start_screen_name="start")
 

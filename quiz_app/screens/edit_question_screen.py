@@ -16,6 +16,7 @@ import pygame
 
 from .. import colors, fonts, storage
 from ..ui.button import Button
+from ..ui.image_slot import ImageSlot
 from ..ui.confirm_dialog import ConfirmDialog
 from ..ui.pill_button import PillButton
 from ..ui.text_input import TextInput
@@ -97,11 +98,12 @@ class EditQuestionScreen(Screen):
         self._question_label_y = y
         y += 24
         self.question_input = TextInput(
-            (pad, y, CONTENT_W, q_h),
+            (pad, y, CONTENT_W - 200, q_h),
             placeholder="Type your question…",
             initial=existing["text"],
             max_len=160,
         )
+        self.image_slot = ImageSlot((pad + CONTENT_W - 180, y, 180, q_h), existing.get("image"))
         y += q_h + 28
 
         self._answers_label_y = y
@@ -208,12 +210,15 @@ class EditQuestionScreen(Screen):
         self._rebuild_answer_grid(texts)
 
     def _collect(self):
-        return {
+        data = {
             "text": self.question_input.text.strip(),
             "answers": [a.text.strip() for a in self.answer_inputs],
             "correct_index": self.correct_index,
             "time_limit": self.time_stepper.value,
         }
+        if self.image_slot.name:
+            data["image"] = self.image_slot.name
+        return data
 
     def _save(self, app):
         data = self._collect()
@@ -256,6 +261,7 @@ class EditQuestionScreen(Screen):
 
         self.topbar.handle_event(event)
         self.question_input.handle_event(event)
+        self.image_slot.handle_event(event)
         for a in self.answer_inputs:
             a.handle_event(event)
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -288,6 +294,9 @@ class EditQuestionScreen(Screen):
         q_label = fonts.mono(11, bold=True).render("QUESTION", True, colors.MUTED)
         surface.blit(q_label, (pad, self._question_label_y))
         self.question_input.draw(surface)
+        self.image_slot.draw(surface)
+        pic_label = fonts.mono(11, bold=True).render("PICTURE", True, colors.MUTED)
+        surface.blit(pic_label, (pad + CONTENT_W - 180, self._question_label_y))
 
         ans_label = fonts.mono(11, bold=True).render(
             f"ANSWERS ({self.answer_count})", True, colors.MUTED

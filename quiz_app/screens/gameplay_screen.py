@@ -37,6 +37,7 @@ import pygame
 
 from .. import colors, fonts, music, storage
 from ..server import is_final_round
+from ..ui import image_cache
 from ..ui.button import Button
 from .base import Screen
 from .end_game import make_end_dialog
@@ -229,7 +230,8 @@ class GameplayScreen(Screen):
             pygame.draw.rect(surface, colors.ACCENT, (track_rect.left, track_rect.top, fill_w, track_rect.height), border_radius=4)
 
         # -- question text, wrapped to a few lines --
-        q_font = fonts.display(32, bold=True)
+        has_image = bool(storage.image_path(self.question.get("image")))
+        q_font = fonts.display(28 if has_image else 32, bold=True)
         q_max_w = CONTENT_W - 80
         lines = _wrap_lines(self.question.get("text", ""), q_font, q_max_w)
         q_top = track_rect.bottom + 36
@@ -254,13 +256,23 @@ class GameplayScreen(Screen):
         # need it (3 or 4), but cap how wide a tile gets with only two
         # answers rather than stretching them into two giant slabs.
         tile_w = min(_MAX_TILE_W, (CONTENT_W - (count - 1) * tile_gap) / count)
-        tile_h = 180
+        tile_h = 150 if has_image else 180
         row_w = count * tile_w + (count - 1) * tile_gap
         row_left = pad + (CONTENT_W - row_w) / 2
 
         space_top = q_bottom + 24
         space_bottom = hint_top - 20
-        tile_top = space_top + max(0, (space_bottom - space_top - tile_h) / 2)
+        if has_image:
+            tile_top = min(space_bottom, h - 28 - 44 - 10) - tile_h   # clear of the END GAME button
+            area = pygame.Rect(pad, space_top, CONTENT_W, max(0, tile_top - 16 - space_top))
+            pic = image_cache.load(self.question.get("image"), min(area.width, 820), area.height, mode="fit", radius=12)
+            if pic is not None:
+                pic_rect = pic.get_rect(center=area.center)
+                surface.blit(pic, pic_rect)
+                pygame.draw.rect(surface, colors.INK, pic_rect, width=2, border_radius=12)
+        else:
+            tile_top = space_top + max(0, (space_bottom - space_top - tile_h) / 2)
+        shape_dy, label_dy = (40, 72) if has_image else (54, 92)
 
         for i in range(count):
             tile_rect = pygame.Rect(row_left + i * (tile_w + tile_gap), tile_top, tile_w, tile_h)
@@ -268,11 +280,11 @@ class GameplayScreen(Screen):
             pygame.draw.rect(surface, colors.INK, tile_rect, width=2, border_radius=14)
 
             shape_rect = pygame.Rect(0, 0, 44, 44)
-            shape_rect.center = (tile_rect.centerx, tile_rect.top + 54)
+            shape_rect.center = (tile_rect.centerx, tile_rect.top + shape_dy)
             _draw_shape_glyph(surface, shape_rect, _SHAPES[i], colors.INK)
 
             label_max_w = tile_rect.width - 24
-            label_top = tile_rect.top + 92
+            label_top = tile_rect.top + label_dy
             label_bottom = tile_rect.bottom - 14
             label_max_h = max(16, label_bottom - label_top)
             label_font, label_lines = _wrap_answer_lines(

@@ -26,13 +26,16 @@ for any one of them, read straight off disk.
 
 import html
 import os
+import tempfile
 import threading
+from urllib.parse import quote
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
-from . import storage
+from . import quiz_io, storage
 from .server import _local_ip
 
 PORT = 8766
@@ -66,7 +69,7 @@ _PAGE_TEMPLATE = """<!doctype html>
 <body>
 <div class="wrap">
   <h1>Trivial Raspberry &mdash; Saved Results</h1>
-  <p class="sub">Every hosted game's scoreboard, newest first. Tap a button to download its CSV.</p>
+  <p class="sub">Every hosted game's scoreboard, newest first. Tap a button to download its CSV. <a href="/quizzes">Import or export quizzes</a></p>
   <table>
     <thead><tr><th>Quiz</th><th>Played</th><th>Players</th><th></th></tr></thead>
     <tbody>
@@ -77,6 +80,85 @@ __ROWS__
 </body>
 </html>
 """
+
+
+_QUIZ_PAGE = """<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trivial Raspberry - Quizzes</title>
+<style>
+  :root { --ink: #171717; --paper: #FAF9F5; --line: #C7C2B4; --muted: #8A8574; --accent: #552B9A; }
+  * { box-sizing: border-box; }
+  body { background: var(--paper); color: var(--ink); margin: 0; padding: 28px 20px;
+         font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 32px 0 8px; }
+  p.sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  th { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  td.empty { color: var(--muted); text-align: center; padding: 24px 0; }
+  a.dl, button { color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 8px 14px;
+         font-weight: 700; font-size: 13px; text-decoration: none; display: inline-block; cursor: pointer; margin-right: 6px; }
+  #out { margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
+  .err { color: #B42318; } .ok { color: #067647; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Trivial Raspberry &mdash; Quizzes</h1>
+  <p class="sub"><a href="/">Saved results</a></p>
+  <h2>Import a quiz</h2>
+  <p class="sub">Choose a Kahoot! quiz details PDF, a spreadsheet (.xlsx), or a .json or .zip quiz file. ZIP keeps pictures; JSON and XLSX do not.</p>
+  <input type="file" id="f" accept=".pdf,.xlsx,.json,.zip">
+  <div id="out"></div>
+  <h2>Export a quiz</h2>
+  <table>
+    <thead><tr><th>Quiz</th><th>Questions</th><th></th></tr></thead>
+    <tbody>
+__ROWS__
+    </tbody>
+  </table>
+</div>
+<script>
+document.getElementById('f').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; const out = document.getElementById('out');
+  if (!file) return;
+  out.className = ''; out.textContent = 'Importing...';
+  try {
+    const r = await fetch('/quizzes/import?filename=' + encodeURIComponent(file.name),
+      { method: 'POST', body: file, headers: { 'X-Requested-With': 'fetch' } });
+    const j = await r.json();
+    if (j.ok) {
+      out.className = 'ok';
+      out.textContent = 'Imported: ' + j.saved.join(', ') + (j.warnings.length ? '\n\nNotes:\n- ' + j.warnings.join('\n- ') : '');
+      setTimeout(() => location.reload(), 4000);
+    } else { out.className = 'err'; out.textContent = j.error; }
+  } catch (err) { out.className = 'err'; out.textContent = 'Upload failed.'; }
+  e.target.value = '';
+});
+</script>
+</body>
+</html>
+"""
+
+
+def _render_quizzes_page():
+    quizzes = storage.load_quizzes()
+    if not quizzes:
+        rows = '<tr><td class="empty" colspan="3">No quizzes yet.</td></tr>'
+    else:
+        rows = "\n".join(
+            "<tr><td>{name}</td><td>{count}</td><td>"
+            '<a class="dl" href="/quizzes/download?fmt=xlsx&amp;name={q}">XLSX</a>'
+            '<a class="dl" href="/quizzes/download?fmt=json&amp;name={q}">JSON</a>'
+            '<a class="dl" href="/quizzes/download?fmt=zip&amp;name={q}">ZIP</a></td></tr>'.format(
+                name=html.escape(q["name"]), count=len(q["questions"]), q=quote(q["name"], safe=""))
+            for q in quizzes
+        )
+    return _QUIZ_PAGE.replace("__ROWS__", rows)
 
 
 def _render_page():
@@ -118,6 +200,62 @@ class AdminServer:
         @app.get("/", response_class=HTMLResponse)
         async def index():
             return _render_page()
+
+        @app.get("/quizzes", response_class=HTMLResponse)
+        async def quizzes_page():
+            return _render_quizzes_page()
+
+        @app.get("/quizzes/download")
+        async def quiz_download(name: str, fmt: str):
+            if fmt not in quiz_io.EXPORT_FORMATS:
+                raise HTTPException(status_code=404)
+            quiz = next((q for q in storage.load_quizzes() if q["name"] == name), None)
+            if quiz is None:
+                raise HTTPException(status_code=404)
+            media = {"json": "application/json", "zip": "application/zip",
+                     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[fmt]
+            return Response(
+                quiz_io.export_bytes(quiz, fmt), media_type=media,
+                headers={"Content-Disposition": f'attachment; filename="{quiz_io.export_filename(quiz, fmt)}"'})
+
+        @app.post("/quizzes/import")
+        async def quiz_import(request: Request, filename: str = "upload"):
+            # The custom header makes this a "non-simple" request, so a web
+            # page on another site can't trigger an import from a visitor's
+            # browser (the browser's preflight check would refuse it).
+            if request.headers.get("x-requested-with") != "fetch":
+                return JSONResponse({"ok": False, "error": "Use the upload button on this page."}, 400)
+            ext = os.path.splitext(os.path.basename(filename))[1].lower()
+            if ext not in quiz_io.SUPPORTED_EXTENSIONS:
+                return JSONResponse({"ok": False, "error": "Use a .pdf, .xlsx or .json file."}, 400)
+            chunks, total = [], 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > quiz_io.MAX_IMPORT_BYTES:
+                    return JSONResponse({"ok": False, "error": "That file is over 20 MB."}, 413)
+                chunks.append(chunk)
+            tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False)
+            try:
+                with tmp:
+                    tmp.write(b"".join(chunks))
+
+                def work():
+                    result = quiz_io.import_file(tmp.name)
+                    return result, quiz_io.save_import(result)
+
+                try:
+                    result, saved = await run_in_threadpool(work)
+                except quiz_io.QuizImportError as e:
+                    return JSONResponse({"ok": False, "error": str(e)}, 400)
+                except Exception as e:
+                    return JSONResponse(
+                        {"ok": False, "error": f"Unexpected problem: {e.__class__.__name__}"}, 500)
+                return {"ok": True, "saved": saved, "warnings": result.warnings}
+            finally:
+                try:
+                    os.unlink(tmp.name)
+                except OSError:
+                    pass
 
         @app.get("/download/{filename}")
         async def download(filename: str):

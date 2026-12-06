@@ -31,7 +31,7 @@ class CreateScreen(Screen):
 
         available_top = TopBar.HEIGHT
         available_h = h - available_top
-        content_h = 2 * btn_h + gap
+        content_h = 3 * btn_h + 2 * gap
         top = available_top + (available_h - content_h) // 2
 
         self.buttons = [
@@ -46,6 +46,13 @@ class CreateScreen(Screen):
                 (pad, top + btn_h + gap, CONTENT_W, btn_h),
                 "EDIT QUIZ",
                 on_click=lambda: app.goto("edit_quiz_list"),
+                style="outline",
+                font_size=17,
+            ),
+            Button(
+                (pad, top + 2 * (btn_h + gap), CONTENT_W, btn_h),
+                "IMPORT / EXPORT",
+                on_click=lambda: app.goto("import_export"),
                 style="outline",
                 font_size=17,
             ),

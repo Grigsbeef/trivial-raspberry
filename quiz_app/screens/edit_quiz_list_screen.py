@@ -11,6 +11,7 @@ import copy
 import pygame
 
 from .. import colors, fonts, storage
+from ..ui import image_cache
 from ..ui.confirm_dialog import ConfirmDialog
 from ..ui.icons import draw_trash
 from ..ui.scroll_area import ScrollArea
@@ -139,6 +140,10 @@ def _draw_row(surface, rect, quiz):
     pad = 14
     thumb = pygame.Rect(rect.left + pad, rect.centery - 24, 48, 48)
     pygame.draw.rect(surface, colors.PLACEHOLDER, thumb, border_radius=6)
+    thumb_name = storage.quiz_thumbnail_name(quiz)
+    thumb_img = image_cache.load(thumb_name, thumb.width, thumb.height, mode="fill", radius=6) if thumb_name else None
+    if thumb_img is not None:
+        surface.blit(thumb_img, thumb)
     pygame.draw.rect(surface, colors.INK, thumb, width=2, border_radius=6)
 
     trash_rect, edit_rect = _row_action_rects(rect)

@@ -54,3 +54,6 @@ quiz_app/assets/music_removed/
 # Cloudflare tunnel program (large binary, download it separately)
 tools/cloudflared.exe
 tools/cloudflared
+quiz_app/data/import/
+quiz_app/data/exports/
+quiz_app/data/images/
